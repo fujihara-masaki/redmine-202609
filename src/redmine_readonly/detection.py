@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import argparse
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 
 from .client import RedmineClient
+from .detection_scope import ProjectTree, fetch_project_tree, issue_project_id, valid_id
 from .detection_state import (
     MAX_SQLITE_ID,
     Candidate,
@@ -31,6 +33,7 @@ class DetectionResult:
     latest: Run
     new_ids: list[int]
     candidates: list[Candidate]
+    project_count: int
 
 
 def positive_number(value: str) -> int:
@@ -41,15 +44,11 @@ def positive_number(value: str) -> int:
     return int(value)
 
 
-def _valid_id(value: object) -> bool:
-    return type(value) is int and 0 < value <= MAX_SQLITE_ID
-
-
 def _current_scope(
     client: RedmineClient, project_id: int, saved_user: int | None
 ) -> int:
     user_id = client.current_user()["id"]
-    if not _valid_id(user_id):
+    if not valid_id(user_id):
         raise AppError("current-user response contains an invalid user ID")
     if saved_user is not None and saved_user != user_id:
         raise AppError("state DB does not match the authenticated Redmine user")
@@ -70,29 +69,61 @@ def _creation_time(value: object) -> datetime | None:
 
 
 def _fetch_observations(
-    client: RedmineClient, project_id: int
+    client: RedmineClient, project_id: int, tree: ProjectTree | None
 ) -> dict[int, datetime | None]:
     observations: dict[int, datetime | None] = {}
+    counts: Counter[int] = Counter()
+    allowed_ids = tree.ids if tree is not None else frozenset({project_id})
     last_id = 0
-    conditions = issue_conditions(str(project_id))
+    conditions = issue_conditions(str(project_id), include_subprojects=tree is not None)
     for page in iter_issue_pages(client, conditions, for_detection=True):
         for issue in page:
             issue_id = issue["id"]
-            if not _valid_id(issue_id) or issue_id <= last_id:
+            if not valid_id(issue_id) or issue_id <= last_id:
                 raise AppError("issue IDs must be positive and strictly ascending")
-            project = issue.get("project")
-            if (
-                not isinstance(project, dict)
-                or not _valid_id(project.get("id"))
-                or project["id"] != project_id
-            ):
+            owner_id = issue_project_id(issue)
+            if owner_id not in allowed_ids:
                 raise AppError("issue has a missing or out-of-scope project ID")
+            counts[owner_id] += 1
             observations[issue_id] = _creation_time(issue.get("created_on"))
             last_id = issue_id
         if page:
             del issue
         del page
+    if tree is not None:
+        _verify_issue_counts(client, counts, tree.ids)
+        if fetch_project_tree(client, project_id) != tree:
+            raise AppError(
+                "visible project scope changed during retrieval; state was not updated"
+            )
     return observations
+
+
+def _verify_issue_counts(
+    client: RedmineClient, counts: Counter[int], project_ids: frozenset[int]
+) -> None:
+    # Confirm the wildcard did not silently omit tickets from any verified project.
+    for project_id in sorted(project_ids):
+        conditions = issue_conditions(str(project_id))
+        payload = client.issue_page({**conditions, "offset": 0, "limit": 1})
+        total = payload.get("total_count")
+        offset = payload.get("offset")
+        sample = payload.get("issues")
+        if (
+            type(total) is not int
+            or total != counts[project_id]
+            or type(offset) is not int
+            or offset != 0
+            or not isinstance(sample, list)
+            or len(sample) != min(total, 1)
+        ):
+            raise AppError(
+                "per-project issue count could not be verified; state was not updated"
+            )
+        if sample and (
+            not isinstance(sample[0], dict) or issue_project_id(sample[0]) != project_id
+        ):
+            raise AppError("per-project issue count returned an out-of-scope issue")
 
 
 def _hold_reason(
@@ -122,13 +153,33 @@ def detect(
     project_id: int,
     state_db: Path,
     hold_threshold: int = DEFAULT_HOLD_THRESHOLD,
+    *,
+    include_subprojects: bool = False,
 ) -> DetectionResult:
     endpoint_hash = sha256(client.config.base_url.rstrip("/").encode()).hexdigest()
     initialize = command == "init"
     with open_state(state_db, initialize=initialize) as db:
+        saved_user, saved_tree = None, None
+        if not initialize:
+            saved_user, saved_tree, baseline, latest = load_state(
+                db, endpoint_hash, project_id, include_subprojects
+            )
+        user_id = _current_scope(client, project_id, saved_user)
+        tree = fetch_project_tree(client, project_id) if include_subprojects else None
+        project_count = len(tree.ids) if tree is not None else 1
+        tree_hash = tree.fingerprint if tree is not None else None
+        if not initialize and tree_hash != saved_tree:
+            raise AppError(
+                "visible project scope changed since init; state was not updated "
+                "(see PR-3a operations)"
+            )
+        if command == "status":
+            return DetectionResult(
+                baseline, latest, [], list_candidates(db, latest.id), project_count
+            )
+
+        observations = _fetch_observations(client, project_id, tree)
         if initialize:
-            user_id = _current_scope(client, project_id, None)
-            observations = _fetch_observations(client, project_id)
             baseline = create_baseline(
                 db,
                 endpoint_hash,
@@ -136,16 +187,11 @@ def detect(
                 user_id,
                 _completed_at(),
                 set(observations),
+                tree_hash,
             )
-            return DetectionResult(baseline, baseline, [], [])
-
-        saved_user, baseline, latest = load_state(db, endpoint_hash, project_id)
-        _current_scope(client, project_id, saved_user)
-        if command == "status":
-            return DetectionResult(baseline, latest, [], list_candidates(db, latest.id))
+            return DetectionResult(baseline, baseline, [], [], project_count)
 
         previous, observed = issue_sets(db, latest.id)
-        observations = _fetch_observations(client, project_id)
         completed_at = _completed_at()
         current = set(observations)
         missing = previous - current
@@ -170,5 +216,5 @@ def detect(
         )
         save_scan(db, latest, current, new_candidates, missing)
         return DetectionResult(
-            baseline, latest, new_ids, list_candidates(db, latest.id)
+            baseline, latest, new_ids, list_candidates(db, latest.id), project_count
         )

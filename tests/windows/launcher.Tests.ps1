@@ -175,27 +175,34 @@ try {
         }
     }
     foreach ($action in @('init', 'scan', 'status')) {
-        Test-Case ('detect ' + $action + ' checks all required System URLs') {
-            $s = State
-            $s.targets = @{
-                check = 'https://redmine.example.invalid/redmine/users/current.json'
-                'resolve-project' = 'https://redmine.example.invalid/redmine/projects/42.json'
-                export = 'https://redmine.example.invalid/redmine/issues.json'
+        foreach ($include in @($false, $true)) {
+            Test-Case ('detect ' + $action + ' checks all required System URLs; include=' + $include) {
+                $s = State
+                $s.targets = @{
+                    check = 'https://redmine.example.invalid/redmine/users/current.json'
+                    'resolve-project' = 'https://redmine.example.invalid/redmine/projects/42.json'
+                    export = 'https://redmine.example.invalid/redmine/issues.json'
+                    'project-list' = 'https://redmine.example.invalid/redmine/projects.json'
+                }
+                $db = Join-Path $temporary '検出 状態.db'
+                $options = @{Command='detect'; Action=$action; Project='42'; StateDb=$db; ProxyMode='System'}
+                if ($action -eq 'scan') { $options.HoldThreshold = '5' }
+                if ($include) { $options.IncludeSubprojects = $true }
+                Assert-True ((Launch $options) -eq 0)
+                $expected = @('check', 'resolve-project')
+                if ($include) { $expected += 'project-list' }
+                if ($action -ne 'status') { $expected += 'export' }
+                $targets = @($s.helperCalls | Where-Object { $_.stage -eq 'target' })
+                $verifies = @($s.helperCalls | Where-Object { $_.stage -eq 'verify' })
+                Assert-True (($targets.command -join ',') -ceq ($expected -join ','))
+                Assert-True (($verifies.command -join ',') -ceq ($expected -join ','))
+                Assert-True (($s.pacTargets -join ',') -ceq (($expected | ForEach-Object { $s.targets[$_] }) -join ','))
+                Assert-True ($s.args[5] -ceq 'detect' -and $s.args[6] -ceq $action -and $s.args[8] -ceq $db)
+                Assert-True ($s.restore -eq 1 -and $s.cli -eq 1 -and $s.environment -eq $s.snapshot.Value)
+                Assert-True (($s.args -contains '--include-subprojects') -eq $include)
+                if ($include) { Assert-True ($s.args[-1] -ceq '--include-subprojects') }
+                if ($action -eq 'scan') { Assert-True ($s.args[9] -ceq '--hold-threshold' -and $s.args[10] -ceq '5') }
             }
-            $db = Join-Path $temporary '検出 状態.db'
-            $options = @{Command='detect'; Action=$action; Project='42'; StateDb=$db; ProxyMode='System'}
-            if ($action -eq 'scan') { $options.HoldThreshold = '5' }
-            Assert-True ((Launch $options) -eq 0)
-            $expected = @('check', 'resolve-project')
-            if ($action -ne 'status') { $expected += 'export' }
-            $targets = @($s.helperCalls | Where-Object { $_.stage -eq 'target' })
-            $verifies = @($s.helperCalls | Where-Object { $_.stage -eq 'verify' })
-            Assert-True (($targets.command -join ',') -ceq ($expected -join ','))
-            Assert-True (($verifies.command -join ',') -ceq ($expected -join ','))
-            Assert-True (($s.pacTargets -join ',') -ceq (($expected | ForEach-Object { $s.targets[$_] }) -join ','))
-            Assert-True ($s.args[5] -ceq 'detect' -and $s.args[6] -ceq $action -and $s.args[8] -ceq $db)
-            Assert-True ($s.restore -eq 1 -and $s.cli -eq 1 -and $s.environment -eq $s.snapshot.Value)
-            if ($action -eq 'scan') { Assert-True ($s.args[9] -ceq '--hold-threshold' -and $s.args[10] -ceq '5') }
         }
     }
     Test-Case 'detect Inherit preflights fixed URLs with no PAC or environment change' {
@@ -213,7 +220,19 @@ try {
         Assert-True ((Launch @{Command='detect'; Action='scan'; Project='42'; StateDb=$db; ProxyMode='System'}) -eq 3)
         Assert-True ($s.pac -eq 3 -and $s.cli -eq 0 -and $s.restore -eq 0 -and $s.environment -eq $s.snapshot.Value)
     }
+    Test-Case 'detect status with descendants refuses a conflicting System route for the project list' {
+        $s = State
+        $projectsUrl = 'https://redmine.example.invalid/redmine/projects.json'
+        $s.targets['project-list'] = $projectsUrl
+        $s.routes[$projectsUrl] = $projectsUrl
+        $db = Join-Path $temporary '検出 状態.db'
+        Assert-True ((Launch @{Command='detect'; Action='status'; Project='42'; StateDb=$db;
+            IncludeSubprojects=$true; ProxyMode='System'}) -eq 3)
+        Assert-True ($s.pac -eq 3 -and $s.cli -eq 0 -and $s.restore -eq 0)
+    }
     foreach ($bad in @(
+        @{Command='check'; IncludeSubprojects=$true},
+        @{Command='resolve-project'; Project='42'; IncludeSubprojects=$true},
         @{Command='detect'; Action='unknown'; Project='42'; StateDb='C:\Private\state.db'},
         @{Command='detect'; Action='scan'; Project='sample-project'; StateDb='C:\Private\state.db'},
         @{Command='detect'; Action='status'; Project='42'; StateDb='state.db'},

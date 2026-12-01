@@ -11,18 +11,29 @@ from pathlib import Path
 
 from .errors import AppError
 
-SCHEMA_VERSION = 1
+PARENT_ONLY_SCHEMA_VERSION = 1
+SUBPROJECT_SCHEMA_VERSION = 2
 APPLICATION_ID = 0x52444D44
 MAX_SQLITE_ID = (1 << 63) - 1
 
-_SCHEMA = (
-    """CREATE TABLE scope (
+_PARENT_ONLY_SCOPE = """CREATE TABLE scope (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         endpoint_hash TEXT NOT NULL CHECK (length(endpoint_hash) = 64),
         project_id INTEGER NOT NULL CHECK (project_id > 0),
         include_subprojects INTEGER NOT NULL CHECK (include_subprojects = 0),
         user_id INTEGER NOT NULL CHECK (user_id > 0)
-    )""",
+    )"""
+_SUBPROJECT_SCOPE = """CREATE TABLE scope (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        endpoint_hash TEXT NOT NULL CHECK (length(endpoint_hash) = 64),
+        project_id INTEGER NOT NULL CHECK (project_id > 0),
+        include_subprojects INTEGER NOT NULL CHECK (include_subprojects = 1),
+        user_id INTEGER NOT NULL CHECK (user_id > 0),
+        project_tree_hash TEXT NOT NULL CHECK (
+            length(project_tree_hash) = 64 AND project_tree_hash NOT GLOB '*[^0-9a-f]*'
+        )
+    )"""
+_SCHEMA = (
     """CREATE TABLE runs (
         id INTEGER PRIMARY KEY CHECK (id > 0),
         completed_at TEXT NOT NULL CHECK (
@@ -138,20 +149,31 @@ def open_state(path: Path, *, initialize: bool = False) -> Iterator[sqlite3.Conn
 
 
 def load_state(
-    db: sqlite3.Connection, endpoint_hash: str, project_id: int
-) -> tuple[int, Run, Run]:
+    db: sqlite3.Connection,
+    endpoint_hash: str,
+    project_id: int,
+    include_subprojects: bool,
+) -> tuple[int, str | None, Run, Run]:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
     if db.execute("PRAGMA application_id").fetchone() != (
         APPLICATION_ID,
-    ) or db.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
+    ) or version not in (
+        PARENT_ONLY_SCHEMA_VERSION,
+        SUBPROJECT_SCHEMA_VERSION,
+    ):
         raise AppError("state DB has an unknown schema or incomplete initialization")
+    if (version == SUBPROJECT_SCHEMA_VERSION) != include_subprojects:
+        raise AppError(
+            "state DB does not match the configured endpoint or project scope (include-subprojects)"
+        )
     if (
         db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",)
         or db.execute("PRAGMA foreign_key_check").fetchone() is not None
     ):
         raise AppError("state DB is inconsistent; restore a verified backup")
-    scope = db.execute(
-        "SELECT endpoint_hash, project_id, include_subprojects, user_id FROM scope"
-    ).fetchall()
+    scope_columns = "endpoint_hash, project_id, include_subprojects, user_id, "
+    scope_columns += "project_tree_hash" if include_subprojects else "NULL"
+    scope = db.execute(f"SELECT {scope_columns} FROM scope").fetchall()
     baseline = db.execute(
         "SELECT id, completed_at, issue_count, observed_count FROM runs WHERE id = 1"
     ).fetchone()
@@ -160,8 +182,12 @@ def load_state(
     ).fetchone()
     if len(scope) != 1 or baseline is None or latest is None:
         raise AppError("state DB is inconsistent; restore a verified backup")
-    saved_hash, saved_project, saved_subprojects, saved_user = scope[0]
-    if (saved_hash, saved_project, saved_subprojects) != (endpoint_hash, project_id, 0):
+    saved_hash, saved_project, saved_subprojects, saved_user, tree_hash = scope[0]
+    if (saved_hash, saved_project, saved_subprojects) != (
+        endpoint_hash,
+        project_id,
+        int(include_subprojects),
+    ):
         raise AppError(
             "state DB does not match the configured endpoint or project scope"
         )
@@ -180,7 +206,7 @@ def load_state(
         datetime.fromisoformat(latest[1])
     except ValueError:
         raise AppError("state DB has invalid retrieval timestamps") from None
-    return saved_user, Run(*baseline), Run(*latest)
+    return saved_user, tree_hash, Run(*baseline), Run(*latest)
 
 
 def create_baseline(
@@ -190,14 +216,26 @@ def create_baseline(
     user_id: int,
     completed_at: str,
     issue_ids: set[int],
+    project_tree_hash: str | None,
 ) -> Run:
+    if project_tree_hash is None:
+        version = PARENT_ONLY_SCHEMA_VERSION
+        db.execute(_PARENT_ONLY_SCOPE)
+        db.execute(
+            "INSERT INTO scope VALUES (1, ?, ?, 0, ?)",
+            (endpoint_hash, project_id, user_id),
+        )
+    else:
+        version = SUBPROJECT_SCHEMA_VERSION
+        db.execute(_SUBPROJECT_SCOPE)
+        db.execute(
+            "INSERT INTO scope VALUES (1, ?, ?, 1, ?, ?)",
+            (endpoint_hash, project_id, user_id, project_tree_hash),
+        )
     for statement in _SCHEMA:
         db.execute(statement)
     db.execute(f"PRAGMA application_id = {APPLICATION_ID}")
-    db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    db.execute(
-        "INSERT INTO scope VALUES (1, ?, ?, 0, ?)", (endpoint_hash, project_id, user_id)
-    )
+    db.execute(f"PRAGMA user_version = {version}")
     baseline = Run(1, completed_at, len(issue_ids), len(issue_ids))
     db.execute(
         "INSERT INTO runs VALUES (1, ?, ?, ?)",

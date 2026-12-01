@@ -20,6 +20,7 @@ def no_network(monkeypatch):
     [
         ("check", "", "/users/current.json"),
         ("export", "42", "/issues.json"),
+        ("project-list", "42", "/projects.json"),
         ("resolve-project", "sample-project", "/projects/sample-project.json"),
         ("resolve-project", "42", "/projects/42.json"),
     ],

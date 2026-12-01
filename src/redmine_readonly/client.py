@@ -85,6 +85,9 @@ class RedmineClient:
     def issue_page(self, params: dict[str, Any]) -> dict[str, Any]:
         return self._get_json("/issues.json", params)
 
+    def project_page(self, params: dict[str, Any]) -> dict[str, Any]:
+        return self._get_json("/projects.json", params)
+
     def project(self, project_reference: str) -> dict[str, Any]:
         """Resolve one numeric ID or Redmine identifier to minimal project data."""
         if not PROJECT_REFERENCE.fullmatch(project_reference):
