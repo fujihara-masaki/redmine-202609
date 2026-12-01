@@ -92,7 +92,8 @@ if ($exportExit -ne 0) {
 
 `Command` はcheck / resolve-project / export / detect、`ProxyMode` はInherit / System、
 `Fields` はbasic / extended（既定basic）。Projectはcheck以外で必須、OutputDirはexportで必須。
-Fields、OutputDir、Status、Tracker、二つのIncludeスイッチ、FollowupConfig、AsOfはexportだけで使う。
+Fields、OutputDir、Status、Tracker、IncludeJstColumns、FollowupConfig、AsOfはexport専用。
+`-IncludeSubprojects` はexportとdetectで使う。
 Statusは既定 `*`、Trackerは省略可能な正整数。checkへProject、他コマンドへexport専用引数を
 明示すると停止する。APIキー、URL、PAC、プロキシURI、任意実行先・任意CLI引数のパラメータはない。
 
@@ -106,9 +107,10 @@ CLI開始時に固定する。Inherit/Systemの照合・一時設定・復元・
 `detect` は `-Action init|scan|status`、数値の `-Project`、承認済みのローカル絶対パス
 `-StateDb` を指定する。起動前にDBの親フォルダーがリポジトリ外にあることを照合する。
 `-HoldThreshold` はscanにだけ指定できる。事前検証の対象は全アクションで
-`/users/current.json` と `/projects/{数値ID}.json`、initとscanでは `/issues.json` も含む。
+`/users/current.json` と `/projects/{数値ID}.json`。initとscanは `/issues.json`、
+`-IncludeSubprojects` 指定時は全アクションで `/projects.json` も含む。
 Systemでは各URLの選択を評価し、すべて同じ経路を選び、Requestsと一致する場合に起動する。
-選択が混在すると停止する。Windows 11・実QUICK2での確認は未実施。
+選択が混在すると停止する。子を含む検出のWindows 11・実QUICK2確認は未実施。
 [PR-3aのWindows運用手順](pr3a-operations.md)
 
 ## 判定・競合・終了コード

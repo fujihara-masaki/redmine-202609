@@ -4,7 +4,7 @@ Redmine REST APIを使い、指定プロジェクトのチケット一覧をCSV/
 
 ## 安全上の境界
 
-- 実装済みAPIは `GET /users/current.json`、`GET /issues.json`、`GET /projects/{id_or_identifier}.json` だけです。変更、作成、削除、コメント、ウォッチャー操作、任意パス実行はありません。
+- 実装済みAPIは `GET /users/current.json`、`GET /issues.json`、`GET /projects/{id_or_identifier}.json`、子を含む検出で使う `GET /projects.json` だけです。変更、作成、削除、コメント、ウォッチャー操作、任意パス実行はありません。
 - APIキーは `REDMINE_API_KEY` または非表示プロンプトからだけ取得し、引数・URL・TOMLには保存しません。送信先は `X-Redmine-API-Key` ヘッダーです。
 - CLIがGET専用でも、**APIキー自体のRedmine上の権限は縮小されません**。専用ユーザー、最小権限、対象プロジェクトの制限は管理者が行ってください。
 - HTTPSと証明書検証を必須とし、リダイレクトには追従しません。エラーにレスポンス本文、ヘッダー、キーを表示しません。
@@ -131,7 +131,7 @@ if ($LASTEXITCODE -ne 0) { throw 'export failed; stop before inspection' }
 
 ### PR-3a チケットの初回検出
 
-こちらのCLIは、指定した数値プロジェクトの全ステータスを対象に、子プロジェクトを除いて取得します。
+`detect` は指定した数値プロジェクトの全ステータスを対象にします。既定は子プロジェクト除外です。
 リポジトリ外の承認済みローカルフォルダーを用意し、次の架空例を置き換えてください。
 
 ```powershell
@@ -144,15 +144,17 @@ $db = 'C:\ApprovedData\RedmineState\観測 履歴.db'
 ```
 
 `init` は初回だけ実行し、既存チケットを候補0件で保存します。 `scan` は初めて観測したIDを候補に保存します。
-候補はチケット作成の確証を示しません。大きな可視性低下では保存前に停止し、古い・作成時刻不明のIDや、
+候補には移動や権限変更により初めて見えたチケットも含まれます。大きな可視性低下では保存前に停止し、古い・作成時刻不明のIDや、
 `--hold-threshold` を超えた新候補などは保留します。 `status` で未処理・保留候補を確認できます。
-DBを紛失した場合は運用手順に従って復元します。Windows起動補助でのInherit/System指定、
-バックアップ、再起動後の利用、QUICK2の実機受入も運用手順を参照してください。
+親と子孫を対象とする場合は、`init`、`scan`、`status` すべてに `--include-subprojects`（Windows起動補助では
+`-IncludeSubprojects`）を指定します。初回は既存の子除外DBを保全し、別の未使用パスで `init` を実行してください。
+子孫への所属、プロジェクト別件数、保存済みの階層を照合し、取得範囲に不一致があれば停止します。
+Windows起動補助でのInherit/System指定、バックアップ、復旧、QUICK2の実機受入は運用手順を参照してください。
 [詳細設計](docs/pr3a-detection-design.md) · [運用手順](docs/pr3a-operations.md)
 
 ## 標準仕様と実環境確認
 
-標準Redmine REST APIのうち、「安全上の境界」に列挙した3種類のGETエンドポイントと、issuesのフィルター・ページングを前提にしています。一方、対象環境のバージョンや改修により、利用可否、フィルター構文、上限、返却項目、権限挙動が異なる可能性があります。`docs/quick2-verification-checklist.md` に従い確認してください。
+標準Redmine REST APIのうち、「安全上の境界」に列挙したGETエンドポイントと、issuesのフィルター・ページングを前提にしています。一方、対象環境のバージョンや改修により、利用可否、フィルター構文、上限、返却項目、権限挙動が異なる可能性があります。`docs/quick2-verification-checklist.md` に従い確認してください。
 
 標準10項目とフォロー用2項目以外のカスタム項目や本文は後続範囲です。段階案は
 [export項目の拡張設計](docs/export-field-expansion-design.md)を参照してください。

@@ -182,10 +182,11 @@ function Invoke-ReadonlyLauncher {
             $o.Command -cnotin @('check', 'resolve-project', 'export', 'detect') -or
             $o.ProxyMode -cnotin @('Inherit', 'System') -or
             $o.Fields -cnotin @('basic', 'extended')) { throw 'input' }
-        $exportOnly = @('OutputDir', 'Fields', 'IncludeSubprojects', 'IncludeJstColumns', 'Status', 'Tracker', 'FollowupConfig', 'AsOf')
+        $exportOnly = @('OutputDir', 'Fields', 'IncludeJstColumns', 'Status', 'Tracker', 'FollowupConfig', 'AsOf')
         if ($o.Command -ne 'export') {
             foreach ($key in $exportOnly) { if ($Options.ContainsKey($key)) { throw 'input' } }
         }
+        if ($o.Command -notin @('export', 'detect') -and $Options.ContainsKey('IncludeSubprojects')) { throw 'input' }
         if ($o.Command -ne 'detect') {
             foreach ($key in @('Action', 'StateDb', 'HoldThreshold')) {
                 if ($Options.ContainsKey($key)) { throw 'input' }
@@ -203,7 +204,7 @@ function Invoke-ReadonlyLauncher {
         $preflightCommands = @($o.Command)
         if ($o.Command -eq 'detect') {
             $projectId = [long] 0
-            # Map the nested action to the existing, fixed endpoint preflights.
+            # Map the nested action to fixed endpoint preflights.
             if (-not $o.ContainsKey('Action') -or $o.Action -cnotin @('init', 'scan', 'status') -or
                 $o.Project -cnotmatch '\A[1-9][0-9]{0,18}\z' -or
                 -not [long]::TryParse([string] $o.Project, [ref] $projectId) -or
@@ -218,11 +219,15 @@ function Invoke-ReadonlyLauncher {
                 $cliArgs += @('--hold-threshold', [string] $o.HoldThreshold)
             }
             $preflightCommands = @('check', 'resolve-project')
+            if ($o.ContainsKey('IncludeSubprojects') -and $o.IncludeSubprojects) { $preflightCommands += 'project-list' }
             if ($o.Action -ne 'status') { $preflightCommands += 'export' }
             $classification = 'state-path'
             Assert-ReadonlyExternalState $Root $stateDb
         }
         if ($o.Command -ne 'check') { $cliArgs += @('--project', $o.Project) }
+        if ($o.Command -eq 'detect' -and $o.ContainsKey('IncludeSubprojects') -and $o.IncludeSubprojects) {
+            $cliArgs += '--include-subprojects'
+        }
         if ($o.Command -eq 'export') {
             if (-not $o.ContainsKey('OutputDir') -or [string]::IsNullOrWhiteSpace($o.OutputDir) -or
                 $o.OutputDir -notmatch '\A(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)') { throw 'input' }

@@ -80,6 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
             "--project", required=True, type=positive_number, help="numeric project ID"
         )
         operation.add_argument("--state-db", required=True, type=Path)
+        operation.add_argument(
+            "--include-subprojects",
+            action="store_true",
+            help="include verified descendant projects (default: project only)",
+        )
         if action == "scan":
             operation.add_argument(
                 "--hold-threshold",
@@ -125,10 +130,17 @@ def run(argv: list[str] | None = None) -> int:
                 args.project,
                 args.state_db,
                 getattr(args, "hold_threshold", DEFAULT_HOLD_THRESHOLD),
+                include_subprojects=args.include_subprojects,
             )
             print(f"OK: detect {args.detection_action}")
             print(f"State DB: {args.state_db}")
             print(f"Project ID: {args.project}")
+            if args.include_subprojects:
+                print(
+                    f"Include subprojects: yes ({result.project_count} verified projects)"
+                )
+            else:
+                print("Include subprojects: no")
             print(f"Baseline (UTC): {result.baseline.completed_at}")
             print(f"Last successful retrieval (UTC): {result.latest.completed_at}")
             print(f"Issues in last retrieval: {result.latest.issue_count}")

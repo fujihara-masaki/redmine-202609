@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from hashlib import sha256
 
 import pytest
 import requests
@@ -325,7 +326,7 @@ def test_missing_corrupt_uninitialized_or_future_db_is_never_recreated(cli, tmp_
     path.unlink()
     cli("init", path)
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("PRAGMA user_version = 2")
+        db.execute("PRAGMA user_version = 99")
     before = path.read_bytes()
     session, captured = cli("scan", path, code=2)
     assert "unknown schema" in captured.err
@@ -488,3 +489,277 @@ def test_scanning_a_file_link_stops_before_http(cli, tmp_path):
     os.link(path, alias)
     session, captured = cli("scan", alias, code=2)
     assert not session.calls and "file links" in captured.err
+
+
+INCLUDE = ("--include-subprojects",)
+PROJECTS = [
+    {"id": 12, "parent": {"id": 11}, "inherit_members": True},
+    {"id": 10, "status": 1, "is_public": False},
+    {"id": 13},
+    {"id": 11, "parent": {"id": 10}},
+]
+
+
+def project_page(projects, total, offset=0):
+    return FakeResponse(
+        payload={"projects": projects, "total_count": total, "offset": offset}
+    )
+
+
+def project_pages(projects=PROJECTS):
+    return [
+        project_page(projects[i : i + 2], len(projects), i)
+        for i in range(0, len(projects), 2)
+    ] or [project_page([], 0)]
+
+
+def in_project(issue_id, project_id, **overrides):
+    return listed(issue_id, project={"id": project_id}, **overrides)
+
+
+def scoped_responses(items):
+    samples = []
+    for project_id in (10, 11, 12):
+        owned = [item for item in items if item["project"]["id"] == project_id]
+        samples.append(page(owned[:1], len(owned)))
+    # Reversing the second catalog proves the saved tree is independent of page order.
+    return [*project_pages(), *pages(items), *samples, *project_pages(PROJECTS[::-1])]
+
+
+def test_subproject_baseline_scan_status_and_deduplication(cli, tmp_path):
+    path = tmp_path / "children.db"
+    existing = [in_project(1, 10), in_project(2, 11), in_project(3, 12)]
+    session, captured = cli(
+        "init", path, options=INCLUDE, responses=scoped_responses(existing)
+    )
+    assert "Include subprojects: yes (3 verified projects)" in captured.out
+    assert "Issues in last retrieval: 3" in captured.out
+    assert "New candidates: 0" in captured.out
+    assert [call[1].removeprefix(ENDPOINT) for call in session.calls] == [
+        "/users/current.json",
+        "/projects/10.json",
+        "/projects.json",
+        "/projects.json",
+        "/issues.json",
+        "/issues.json",
+        "/issues.json",
+        "/issues.json",
+        "/issues.json",
+        "/projects.json",
+        "/projects.json",
+    ]
+    for call, offset in zip(session.calls[2:4], (0, 2), strict=True):
+        assert call[2]["params"] == {"limit": 2, "offset": offset}
+    for call, offset in zip(session.calls[4:6], (0, 2), strict=True):
+        assert call[2]["params"] == {
+            "project_id": "10",
+            "status_id": "*",
+            "subproject_id": "*",
+            "sort": "id:asc",
+            "limit": 2,
+            "offset": offset,
+        }
+    for call, project_id in zip(session.calls[6:9], (10, 11, 12), strict=True):
+        assert call[2]["params"] == {
+            "project_id": str(project_id),
+            "status_id": "*",
+            "subproject_id": "!*",
+            "sort": "id:asc",
+            "limit": 1,
+            "offset": 0,
+        }
+    scope, runs, issues = state_rows(path)
+    assert scope[0][2:5] == (10, 1, 7)
+    assert len(scope[0][5]) == 64
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+    assert runs == [(1, BASELINE_TIME, 3, 3)]
+    assert issues == [(number, 1, 1, None, None) for number in (1, 2, 3)]
+
+    # Issue 2 moved within the verified tree. Only the first-seen ID is new.
+    items = [in_project(1, 10), in_project(2, 12), in_project(3, 12), in_project(4, 11)]
+    _, captured = cli("scan", path, options=INCLUDE, responses=scoped_responses(items))
+    assert "New candidate IDs: 4" in captured.out
+    assert "Pending: 1\nHeld: 0" in captured.out
+    _, captured = cli("scan", path, options=INCLUDE, responses=scoped_responses(items))
+    assert "New candidates: 0\nCarried-over candidates: 1" in captured.out
+    before = path.read_bytes()
+    session, captured = cli("status", path, options=INCLUDE, responses=project_pages())
+    assert [call[1] for call in session.calls[2:]] == [ENDPOINT + "/projects.json"] * 2
+    assert "4: pending, visible=yes" in captured.out
+    assert path.read_bytes() == before
+
+
+def test_parent_only_v1_and_subprojects_v2_db_cannot_be_reused(cli, tmp_path):
+    parent_only = tmp_path / "existing.db"
+    with closing(sqlite3.connect(parent_only)) as db, db:
+        # Schema and data shape from PR-3a v1, independently of the new writer.
+        db.executescript("""PRAGMA application_id = 1380207940;
+            PRAGMA user_version = 1;
+            CREATE TABLE scope (singleton INTEGER PRIMARY KEY, endpoint_hash TEXT NOT NULL,
+                project_id INTEGER NOT NULL, include_subprojects INTEGER NOT NULL
+                CHECK (include_subprojects = 0), user_id INTEGER NOT NULL);
+            CREATE TABLE runs (id INTEGER PRIMARY KEY, completed_at TEXT NOT NULL,
+                issue_count INTEGER NOT NULL, observed_count INTEGER NOT NULL);
+            CREATE TABLE issues (id INTEGER PRIMARY KEY, first_seen_run INTEGER NOT NULL
+                REFERENCES runs (id), last_seen_run INTEGER NOT NULL REFERENCES runs (id),
+                state TEXT, hold_reason TEXT);
+        """)
+        db.execute(
+            "INSERT INTO scope VALUES (1, ?, 10, 0, 7)",
+            (sha256(ENDPOINT.encode()).hexdigest(),),
+        )
+        db.execute("INSERT INTO runs VALUES (1, ?, 1, 1)", (BASELINE_TIME,))
+        db.execute("INSERT INTO issues VALUES (1, 1, 1, NULL, NULL)")
+    before = parent_only.read_bytes()
+    cli("status", parent_only)
+    assert parent_only.read_bytes() == before
+    cli("scan", parent_only, ids=[1, 2])
+    with closing(sqlite3.connect(parent_only)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("SELECT include_subprojects FROM scope").fetchone() == (0,)
+
+    subprojects = tmp_path / "children.db"
+    cli("init", subprojects, options=INCLUDE, responses=scoped_responses([]))
+    for path, flags in ((parent_only, INCLUDE), (subprojects, ())):
+        before = path.read_bytes()
+        for action in ("status", "scan"):
+            session, captured = cli(action, path, options=flags, code=2)
+            assert not session.calls and "include-subprojects" in captured.err
+            assert path.read_bytes() == before
+        session, captured = cli("init", path, options=flags, code=2)
+        assert not session.calls and "already exists" in captured.err
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("owner", [13, 99, True])
+def test_subprojects_reject_unverified_issue_owners(cli, tmp_path, owner):
+    path = tmp_path / "children.db"
+    cli("init", path, options=INCLUDE, responses=scoped_responses([in_project(1, 10)]))
+    before = path.read_bytes()
+    _, captured = cli(
+        "scan",
+        path,
+        options=INCLUDE,
+        code=2,
+        responses=[
+            *project_pages(),
+            *pages([in_project(1, 10), in_project(2, 11), in_project(3, owner)]),
+        ],
+    )
+    assert "out-of-scope project ID" in captured.err
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "changed_projects",
+    [
+        [*PROJECTS, {"id": 14, "parent": {"id": 10}}],  # empty new child
+        PROJECTS[1:],  # private descendant no longer visible
+        [*PROJECTS[:-1], {"id": 11, "parent": {"id": 13}}],  # moved outside
+        [{"id": 12, "parent": {"id": 10}}, *PROJECTS[1:]],  # reparented within tree
+        [{**PROJECTS[0], "inherit_members": False}, *PROJECTS[1:]],
+        [PROJECTS[0], {**PROJECTS[1], "is_public": True}, *PROJECTS[2:]],
+    ],
+)
+def test_subprojects_stop_on_saved_scope_drift(cli, tmp_path, changed_projects):
+    path = tmp_path / "children.db"
+    cli("init", path, options=INCLUDE, responses=scoped_responses([]))
+    before = path.read_bytes()
+    for action in ("scan", "status"):
+        session, captured = cli(
+            action,
+            path,
+            options=INCLUDE,
+            code=2,
+            responses=project_pages(changed_projects),
+        )
+        assert "scope changed since init" in captured.err
+        assert all(not call[1].endswith("/issues.json") for call in session.calls)
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("responses", "message"),
+    [
+        ([FakeResponse(403, {})], "permission denied"),
+        ([project_page([], 10**9)], "inconsistent pagination"),
+        ([project_page([{"id": 10}], 10**9)], "pagination limits"),
+        (
+            [project_page([{"id": 10}], 2), project_page([], 2, 1)],
+            "inconsistent pagination",
+        ),
+        ([project_page([{"id": 10}], 1, 1)], "inconsistent pagination"),
+        (
+            [project_page([{"id": 10}], 2), project_page([{"id": 11}], 3, 1)],
+            "count changed",
+        ),
+        (project_pages([{"id": 10}, {"id": 10}]), "duplicate project ID"),
+        (project_pages([{"id": 13}]), "requested project is missing"),
+        (
+            project_pages([{"id": 10}, {"id": 11, "parent": {"id": 404}}]),
+            "unverified parent",
+        ),
+        (
+            project_pages([{"id": 10}, {"id": 11, "parent": {"id": True}}]),
+            "invalid parent ID",
+        ),
+        (
+            project_pages(
+                [{"id": 10, "parent": {"id": 11}}, {"id": 11, "parent": {"id": 10}}]
+            ),
+            "cycle",
+        ),
+    ],
+)
+def test_subprojects_stop_when_project_metadata_is_untrustworthy(
+    cli, tmp_path, responses, message
+):
+    path = tmp_path / "children.db"
+    session, captured = cli("init", path, options=INCLUDE, responses=responses, code=2)
+    assert message in captured.err
+    assert all(not call[1].endswith("/issues.json") for call in session.calls)
+    assert path.read_bytes() == b""
+
+
+def test_subprojects_stop_on_scope_drift_during_issue_retrieval(cli, tmp_path):
+    path = tmp_path / "children.db"
+    cli("init", path, options=INCLUDE, responses=scoped_responses([]))
+    before = path.read_bytes()
+    responses = scoped_responses([in_project(1, 11)])[:-2]
+    responses += project_pages([*PROJECTS, {"id": 14, "parent": {"id": 10}}])
+    _, captured = cli("scan", path, options=INCLUDE, code=2, responses=responses)
+    assert "scope changed during retrieval" in captured.err
+    assert path.read_bytes() == before
+
+
+def test_subprojects_stop_if_wildcard_silently_omits_child_issues(cli, tmp_path):
+    path = tmp_path / "children.db"
+    cli("init", path, options=INCLUDE, responses=scoped_responses([]))
+    before = path.read_bytes()
+    _, captured = cli(
+        "scan",
+        path,
+        options=INCLUDE,
+        code=2,
+        responses=[
+            *project_pages(),
+            page([], 0),
+            page([], 0),
+            page([in_project(1, 11)], 1),
+        ],
+    )
+    assert "per-project issue count could not be verified" in captured.err
+    assert path.read_bytes() == before
+
+
+def test_subprojects_hold_disappearing_and_newly_visible_issues(cli, tmp_path):
+    path = tmp_path / "children.db"
+    cli("init", path, options=INCLUDE, responses=scoped_responses([in_project(1, 10)]))
+    first = [in_project(1, 10), in_project(2, 11)]
+    cli("scan", path, options=INCLUDE, responses=scoped_responses(first))
+    second = [in_project(1, 10), in_project(3, 12)]
+    cli("scan", path, options=INCLUDE, responses=scoped_responses(second))
+    _, captured = cli("status", path, options=INCLUDE, responses=project_pages())
+    assert "2: held, reason=no_longer_visible, visible=no" in captured.out
+    assert "3: held, reason=visibility_changed, visible=yes" in captured.out

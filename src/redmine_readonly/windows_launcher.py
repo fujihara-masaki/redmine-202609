@@ -22,7 +22,11 @@ from .config import load_config
 
 def target_url(config_path: Path, command: str, project: str = "") -> str:
     base = load_config(config_path).base_url.rstrip("/")
-    endpoints = {"check": "/users/current.json", "export": "/issues.json"}
+    endpoints = {
+        "check": "/users/current.json",
+        "export": "/issues.json",
+        "project-list": "/projects.json",
+    }
     if command == "resolve-project":
         if not PROJECT_REFERENCE.fullmatch(project):
             raise ValueError("invalid project")
