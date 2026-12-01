@@ -1,4 +1,4 @@
-// Loaded only for export by Windows PowerShell 5.1 / .NET Framework.
+// Loaded for export and detect by Windows PowerShell 5.1 / .NET Framework.
 using System;
 using System.Collections.Generic;
 using System.IO;

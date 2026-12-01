@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .client import RedmineClient
 from .config import load_config
+from .detection import DEFAULT_HOLD_THRESHOLD, detect, positive_number
 from .errors import AppError
 from .exporter import fetch_issues
 from .fields import FIELD_PROFILES
@@ -65,6 +66,27 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument(
         "--as-of", help="follow-up calendar date YYYY-MM-DD (default: today in JST)"
     )
+    detection = commands.add_parser(
+        "detect", help="track first-seen issue IDs in SQLite"
+    )
+    actions = detection.add_subparsers(dest="detection_action", required=True)
+    for action, help_text in (
+        ("init", "create an initial baseline in a new state DB"),
+        ("scan", "find first-seen IDs using an existing state DB"),
+        ("status", "show the state and candidates for the authenticated scope"),
+    ):
+        operation = actions.add_parser(action, help=help_text)
+        operation.add_argument(
+            "--project", required=True, type=positive_number, help="numeric project ID"
+        )
+        operation.add_argument("--state-db", required=True, type=Path)
+        if action == "scan":
+            operation.add_argument(
+                "--hold-threshold",
+                type=positive_number,
+                default=DEFAULT_HOLD_THRESHOLD,
+                help=f"hold all new IDs above this count (default: {DEFAULT_HOLD_THRESHOLD})",
+            )
     return parser
 
 
@@ -96,6 +118,45 @@ def run(argv: list[str] | None = None) -> int:
             print(f"numeric_project_id: {project['id']}")
             print(f"identifier: {project['identifier']}")
             print(f"name: {project['name']}")
+        elif args.command == "detect":
+            result = detect(
+                client,
+                args.detection_action,
+                args.project,
+                args.state_db,
+                getattr(args, "hold_threshold", DEFAULT_HOLD_THRESHOLD),
+            )
+            print(f"OK: detect {args.detection_action}")
+            print(f"State DB: {args.state_db}")
+            print(f"Project ID: {args.project}")
+            print(f"Baseline (UTC): {result.baseline.completed_at}")
+            print(f"Last successful retrieval (UTC): {result.latest.completed_at}")
+            print(f"Issues in last retrieval: {result.latest.issue_count}")
+            print(f"Observed issue IDs: {result.latest.observed_count}")
+            print(f"New candidates: {len(result.new_ids)}")
+            if result.new_ids:
+                print("New candidate IDs: " + ", ".join(map(str, result.new_ids)))
+            if args.detection_action == "scan":
+                print(
+                    f"Carried-over candidates: {len(result.candidates) - len(result.new_ids)}"
+                )
+            pending = sum(
+                candidate.state == "pending" for candidate in result.candidates
+            )
+            print(f"Pending: {pending}")
+            print(f"Held: {len(result.candidates) - pending}")
+            if args.detection_action == "status":
+                for candidate in result.candidates:
+                    reason = (
+                        f", reason={candidate.hold_reason}"
+                        if candidate.hold_reason
+                        else ""
+                    )
+                    print(
+                        f"{candidate.issue_id}: {candidate.state}{reason}, "
+                        f"visible={'yes' if candidate.visible else 'no'}, "
+                        f"first_seen={candidate.first_seen_at}"
+                    )
         else:
             result = fetch_issues(
                 client,
