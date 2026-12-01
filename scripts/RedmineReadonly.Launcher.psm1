@@ -154,6 +154,15 @@ function Assert-ReadonlyExternalOutput {
     if (Test-ReadonlyContainedOutput $finalRoot $finalOutput) { throw 'output path validation failed' }
 }
 
+function Assert-ReadonlyExternalState {
+    param([string] $Root, [string] $StateDb)
+    $directory = [IO.Path]::GetDirectoryName($StateDb)
+    if (-not $directory -or (Test-ReadonlyContainedOutput $Root $directory)) { throw 'state path' }
+    $finalRoot = Resolve-ReadonlyFinalDirectory $Root $false
+    $finalDirectory = Resolve-ReadonlyFinalDirectory $directory $false
+    if (Test-ReadonlyContainedOutput $finalRoot $finalDirectory) { throw 'state path' }
+}
+
 function Invoke-ReadonlyLauncher {
     param([string] $Root, [hashtable] $Options)
     $code = 3
@@ -165,16 +174,22 @@ function Invoke-ReadonlyLauncher {
         $o = @{ ProxyMode = 'Inherit'; Fields = 'basic'; Status = '*' }
         foreach ($key in $Options.Keys) {
             if ($key -notin @('Command', 'ProxyMode', 'ConfigPath', 'Project', 'OutputDir',
-                'Fields', 'IncludeSubprojects', 'IncludeJstColumns', 'Status', 'Tracker', 'FollowupConfig', 'AsOf')) { throw 'input' }
+                'Fields', 'IncludeSubprojects', 'IncludeJstColumns', 'Status', 'Tracker', 'FollowupConfig', 'AsOf',
+                'Action', 'StateDb', 'HoldThreshold')) { throw 'input' }
             $o[$key] = $Options[$key]
         }
         if (-not $o.ContainsKey('Command') -or
-            $o.Command -cnotin @('check', 'resolve-project', 'export') -or
+            $o.Command -cnotin @('check', 'resolve-project', 'export', 'detect') -or
             $o.ProxyMode -cnotin @('Inherit', 'System') -or
             $o.Fields -cnotin @('basic', 'extended')) { throw 'input' }
         $exportOnly = @('OutputDir', 'Fields', 'IncludeSubprojects', 'IncludeJstColumns', 'Status', 'Tracker', 'FollowupConfig', 'AsOf')
         if ($o.Command -ne 'export') {
             foreach ($key in $exportOnly) { if ($Options.ContainsKey($key)) { throw 'input' } }
+        }
+        if ($o.Command -ne 'detect') {
+            foreach ($key in @('Action', 'StateDb', 'HoldThreshold')) {
+                if ($Options.ContainsKey($key)) { throw 'input' }
+            }
         }
         if ($o.Command -eq 'check') {
             if ($Options.ContainsKey('Project')) { throw 'input' }
@@ -185,6 +200,28 @@ function Invoke-ReadonlyLauncher {
         $config = Join-Path $Root 'config.toml'
         if ($o.ContainsKey('ConfigPath')) { $config = Resolve-ReadonlyPath $o.ConfigPath $Root }
         $cliArgs = @('-I', '-m', 'redmine_readonly.cli', '--config', $config, $o.Command)
+        $preflightCommands = @($o.Command)
+        if ($o.Command -eq 'detect') {
+            $projectId = [long] 0
+            # Map the nested action to the existing, fixed endpoint preflights.
+            if (-not $o.ContainsKey('Action') -or $o.Action -cnotin @('init', 'scan', 'status') -or
+                $o.Project -cnotmatch '\A[1-9][0-9]{0,18}\z' -or
+                -not [long]::TryParse([string] $o.Project, [ref] $projectId) -or
+                -not $o.ContainsKey('StateDb') -or $o.StateDb -cnotmatch '\A[A-Za-z]:[\\/][^:]+\z' -or
+                $o.StateDb -match '[\\/. ]\z') { throw 'input' }
+            $stateDb = Resolve-ReadonlyPath $o.StateDb $Root
+            $cliArgs += @($o.Action, '--state-db', $stateDb)
+            if ($o.ContainsKey('HoldThreshold')) {
+                $threshold = [long] 0
+                if ($o.Action -ne 'scan' -or $o.HoldThreshold -cnotmatch '\A[1-9][0-9]{0,18}\z' -or
+                    -not [long]::TryParse([string] $o.HoldThreshold, [ref] $threshold)) { throw 'input' }
+                $cliArgs += @('--hold-threshold', [string] $o.HoldThreshold)
+            }
+            $preflightCommands = @('check', 'resolve-project')
+            if ($o.Action -ne 'status') { $preflightCommands += 'export' }
+            $classification = 'state-path'
+            Assert-ReadonlyExternalState $Root $stateDb
+        }
         if ($o.Command -ne 'check') { $cliArgs += @('--project', $o.Project) }
         if ($o.Command -eq 'export') {
             if (-not $o.ContainsKey('OutputDir') -or [string]::IsNullOrWhiteSpace($o.OutputDir) -or
@@ -226,28 +263,48 @@ function Invoke-ReadonlyLauncher {
         foreach ($file in @($python, $config, (Join-Path $Root 'src\redmine_readonly\windows_launcher.py'))) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'setup' }
         }
-        $message = @{ stage = 'target'; root = $Root; config = $config; command = $o.Command; project = $o.Project }
-        $classification = 'preflight'
-        $target = Invoke-ReadonlyHelper $python $message
+        $checks = foreach ($command in $preflightCommands) {
+            $message = @{ stage = 'target'; root = $Root; config = $config; command = $command; project = $o.Project }
+            $classification = 'preflight'
+            $target = Invoke-ReadonlyHelper $python $message
+            if ($o.ProxyMode -eq 'System') {
+                $classification = 'system-selection'
+                $uri = [Uri] $target.url
+                if (-not $uri.IsAbsoluteUri -or $uri.Scheme -ne 'https') { throw 'system' }
+                $decision = Get-ReadonlyDecision $uri (Get-ReadonlySystemProxy $uri)
+                $message.stage = 'verify'
+                $message.decision = $decision.Kind
+                $message.proxy = $decision.Proxy
+                $message
+            }
+        }
         if ($o.ProxyMode -eq 'System') {
-            $classification = 'system-selection'
-            $uri = [Uri] $target.url
-            if (-not $uri.IsAbsoluteUri -or $uri.Scheme -ne 'https') { throw 'system' }
-            $decision = Get-ReadonlyDecision $uri (Get-ReadonlySystemProxy $uri)
-            if ($decision.Kind -eq 'PROXY') {
+            $checks = @($checks)
+            $first = $checks[0]
+            # One client process inherits a single HTTPS_PROXY selection.
+            foreach ($message in $checks) {
+                if ($message.decision -ne $first.decision -or
+                    ($first.decision -eq 'PROXY' -and -not ([Uri] $first.proxy).Equals([Uri] $message.proxy))) {
+                    throw 'system'
+                }
+            }
+            if ($first.decision -eq 'PROXY') {
                 $snapshot = Get-ReadonlyEnvironment
                 $changed = $true
-                Set-ReadonlyEnvironment $decision.Proxy
+                Set-ReadonlyEnvironment $first.proxy
             }
-            $message.stage = 'verify'
-            $message.decision = $decision.Kind
-            $message.proxy = $decision.Proxy
             $classification = 'proxy-conflict-or-preflight'
-            $verified = Invoke-ReadonlyHelper $python $message
-            if ($verified.ok -ne $true) { throw 'preflight' }
-            Write-Host ('ProxyMode=System; ' + $decision.Kind)
+            foreach ($message in $checks) {
+                $verified = Invoke-ReadonlyHelper $python $message
+                if ($verified.ok -ne $true) { throw 'preflight' }
+            }
+            Write-Host ('ProxyMode=System; ' + $first.decision)
         } else {
             Write-Host 'ProxyMode=Inherit'
+        }
+        if ($o.Command -eq 'detect') {
+            $classification = 'state-path'
+            Assert-ReadonlyExternalState $Root $stateDb
         }
         if ($o.Command -eq 'export') {
             # Catch changes observed during preflight. This is not an atomic

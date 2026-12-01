@@ -9,6 +9,7 @@ from .client import RedmineClient
 from .errors import AppError
 from .fields import EXTENDED_FIELDS, EXTENDED_NAME_MAX_LENGTH, FIELD_PROFILES
 from .followup import FollowupRules, apply_followup, current_jst_date, select_inputs
+from .issue_pages import issue_conditions, iter_issue_pages
 
 
 @dataclass(frozen=True)
@@ -47,61 +48,19 @@ def fetch_issues(
     if not status_id.strip():
         raise AppError("status must not be empty")
     started_at = _utc_now()
-    conditions: dict[str, Any] = {
-        "project_id": project_id,
-        "status_id": status_id,
-        # Keep this explicit: omitting it can defer behavior to Redmine's
-        # display_subprojects_issues setting in the target environment.
-        "subproject_id": "*" if include_subprojects else "!*",
-        "sort": "id:asc",
-    }
-    if tracker_id is not None:
-        conditions["tracker_id"] = tracker_id
+    conditions = issue_conditions(
+        project_id, status_id, include_subprojects, tracker_id
+    )
 
     selected_issues: list[dict[str, Any]] = []
     availability = {
         field: {"missing_count": 0, "null_count": 0, "value_count": 0}
         for field in EXTENDED_FIELDS
     }
-    seen: set[int] = set()
-    offset = 0
-    expected_total: int | None = None
     pages = 0
-    while True:
-        if pages >= client.config.max_pages:
-            raise AppError("maximum page count reached before export completed")
-        params = {**conditions, "limit": client.config.page_size, "offset": offset}
-        payload = client.issue_page(params)
+    for page in iter_issue_pages(client, conditions):
         pages += 1
-        page = payload.get("issues")
-        total = payload.get("total_count")
-        returned_offset = payload.get("offset")
-        if (
-            not isinstance(page, list)
-            or not isinstance(total, int)
-            or not isinstance(returned_offset, int)
-        ):
-            raise AppError("issue response has an unexpected pagination structure")
-        if returned_offset != offset:
-            raise AppError("server returned a non-progressing or unexpected offset")
-        if expected_total is None:
-            expected_total = total
-            if total > client.config.max_issues:
-                raise AppError("issue count exceeds configured maximum")
-        elif total != expected_total:
-            raise AppError(
-                "issue count changed during retrieval; export was not written"
-            )
-        page_length = len(page)
-        if not page and len(selected_issues) < total:
-            raise AppError("server returned an empty page before retrieval completed")
         for issue in page:
-            issue_id = issue.get("id") if isinstance(issue, dict) else None
-            if not isinstance(issue_id, int):
-                raise AppError("issue response contains an invalid issue ID")
-            if issue_id in seen:
-                raise AppError("duplicate issue ID detected; export was not written")
-            seen.add(issue_id)
             selected = select_fields(
                 issue, include_jst_columns, field_profile=field_profile
             )
@@ -116,21 +75,9 @@ def fetch_issues(
                         else ("null_count" if issue[field] is None else "value_count")
                     )
                     availability[field][bucket] += 1
-            if len(selected_issues) > client.config.max_issues:
-                raise AppError("maximum issue count reached before export completed")
         if page:
             del issue
-        del page, payload
-        if len(selected_issues) > total:
-            raise AppError("server returned more issues than total_count")
-        if len(selected_issues) == total:
-            break
-        if page_length == 0:
-            raise AppError("pagination did not progress")
-        next_offset = offset + page_length
-        if next_offset <= offset:
-            raise AppError("pagination did not progress")
-        offset = next_offset
+        del page
 
     metadata: dict[str, Any] = {
         "started_at": started_at,

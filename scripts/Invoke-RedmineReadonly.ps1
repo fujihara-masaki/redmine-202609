@@ -12,7 +12,10 @@ param(
     [string] $Status = '*',
     [string] $Tracker,
     [string] $FollowupConfig,
-    [string] $AsOf
+    [string] $AsOf,
+    [string] $Action,
+    [string] $StateDb,
+    [string] $HoldThreshold
 )
 
 # Binding validation is deliberately inside the safe error boundary below.

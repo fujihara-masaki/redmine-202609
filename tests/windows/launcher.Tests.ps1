@@ -43,12 +43,19 @@ function Test-Case {
             snapshot = @{ Exists = $true; Value = 'http://original.example.invalid:8080' };
             environment = 'http://original.example.invalid:8080'; selected = 'http://chosen.example.invalid:8080';
             target = 'https://redmine.example.invalid/redmine/users/current.json';
-            requestsConflict = $false; restore = 0; args = @(); python = ''; message = $null }
+            requestsConflict = $false; restore = 0; args = @(); python = ''; message = $null;
+            helperCalls = @(); targets = @{}; routes = @{}; pacTargets = @() }
         function script:Invoke-ReadonlyHelper {
             param($Python, $Message)
             $script:state.helper++
             $script:state.message = $Message.Clone()
-            if ($Message.stage -eq 'target') { return @{ url = $script:state.target } }
+            $script:state.helperCalls += $script:state.message
+            if ($Message.stage -eq 'target') {
+                if ($script:state.targets.ContainsKey($Message.command)) {
+                    return @{ url = $script:state.targets[$Message.command] }
+                }
+                return @{ url = $script:state.target }
+            }
             if ($script:state.failHelper -or $script:state.requestsConflict) { throw 'FAKE-SECRET internal-url' }
             return @{ ok = $true }
         }
@@ -56,6 +63,10 @@ function Test-Case {
             param($Target)
             $script:state.pac++
             $script:state.pacTarget = $Target.AbsoluteUri
+            $script:state.pacTargets += $Target.AbsoluteUri
+            if ($script:state.routes.ContainsKey($Target.AbsoluteUri)) {
+                return [Uri] $script:state.routes[$Target.AbsoluteUri]
+            }
             if ($script:state.failPac) { throw 'FAKE-SECRET internal-url' }
             if ($script:state.nullPac) { return $null }
             return [Uri] $script:state.selected
@@ -161,6 +172,60 @@ try {
             Assert-True ($s.pacTarget -eq $s.target -and $s.pac -eq 1 -and $s.cli -eq 1)
             Assert-True ($s.cliEnvironment -eq $s.selected -and $s.environment -eq $s.snapshot.Value)
             Assert-True ($s.message.command -eq $kind -and $s.message.decision -eq 'PROXY')
+        }
+    }
+    foreach ($action in @('init', 'scan', 'status')) {
+        Test-Case ('detect ' + $action + ' checks all required System URLs') {
+            $s = State
+            $s.targets = @{
+                check = 'https://redmine.example.invalid/redmine/users/current.json'
+                'resolve-project' = 'https://redmine.example.invalid/redmine/projects/42.json'
+                export = 'https://redmine.example.invalid/redmine/issues.json'
+            }
+            $db = Join-Path $temporary '検出 状態.db'
+            $options = @{Command='detect'; Action=$action; Project='42'; StateDb=$db; ProxyMode='System'}
+            if ($action -eq 'scan') { $options.HoldThreshold = '5' }
+            Assert-True ((Launch $options) -eq 0)
+            $expected = @('check', 'resolve-project')
+            if ($action -ne 'status') { $expected += 'export' }
+            $targets = @($s.helperCalls | Where-Object { $_.stage -eq 'target' })
+            $verifies = @($s.helperCalls | Where-Object { $_.stage -eq 'verify' })
+            Assert-True (($targets.command -join ',') -ceq ($expected -join ','))
+            Assert-True (($verifies.command -join ',') -ceq ($expected -join ','))
+            Assert-True (($s.pacTargets -join ',') -ceq (($expected | ForEach-Object { $s.targets[$_] }) -join ','))
+            Assert-True ($s.args[5] -ceq 'detect' -and $s.args[6] -ceq $action -and $s.args[8] -ceq $db)
+            Assert-True ($s.restore -eq 1 -and $s.cli -eq 1 -and $s.environment -eq $s.snapshot.Value)
+            if ($action -eq 'scan') { Assert-True ($s.args[9] -ceq '--hold-threshold' -and $s.args[10] -ceq '5') }
+        }
+    }
+    Test-Case 'detect Inherit preflights fixed URLs with no PAC or environment change' {
+        $db = Join-Path $temporary '検出 状態.db'
+        Assert-True ((Launch @{Command='detect'; Action='scan'; Project='42'; StateDb=$db}) -eq 0)
+        $s = State
+        Assert-True ($s.pac -eq 0 -and $s.restore -eq 0 -and $s.helper -eq 3 -and $s.cli -eq 1)
+    }
+    Test-Case 'detect refuses conflicting System PAC decisions between endpoints' {
+        $s = State
+        $projectUrl = 'https://redmine.example.invalid/redmine/projects/42.json'
+        $s.targets['resolve-project'] = $projectUrl
+        $s.routes[$projectUrl] = $projectUrl
+        $db = Join-Path $temporary '検出 状態.db'
+        Assert-True ((Launch @{Command='detect'; Action='scan'; Project='42'; StateDb=$db; ProxyMode='System'}) -eq 3)
+        Assert-True ($s.pac -eq 3 -and $s.cli -eq 0 -and $s.restore -eq 0 -and $s.environment -eq $s.snapshot.Value)
+    }
+    foreach ($bad in @(
+        @{Command='detect'; Action='unknown'; Project='42'; StateDb='C:\Private\state.db'},
+        @{Command='detect'; Action='scan'; Project='sample-project'; StateDb='C:\Private\state.db'},
+        @{Command='detect'; Action='status'; Project='42'; StateDb='state.db'},
+        @{Command='detect'; Action='init'; Project='42'; StateDb='C:\Private\state.db'; HoldThreshold='5'},
+        @{Command='detect'; Action='scan'; Project='42'; StateDb='C:\Private\state.db'; HoldThreshold='0'},
+        @{Command='detect'; Action='scan'; Project='42'; StateDb=(Join-Path $fixture 'inside.db')},
+        @{Command='check'; Action='status'}
+    )) {
+        Test-Case 'invalid detect input stops before preflight' {
+            Assert-True ((Launch $bad) -eq 3)
+            $s = State
+            Assert-True ($s.helper -eq 0 -and $s.pac -eq 0 -and $s.cli -eq 0)
         }
     }
     Test-Case 'DIRECT verifies Requests and does not change environment' {

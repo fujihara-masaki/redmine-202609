@@ -1,6 +1,6 @@
 # Redmine read-only issue exporter
 
-Redmine REST APIを使い、指定プロジェクトのチケット一覧をCSV/JSONへ保存する、障害管理業務向けの読み取り専用CLIです。認証確認、project確認、一覧出力だけを提供します。対象環境のRedmineバージョン、独自改修、権限、公開API、カスタム項目は、実機で確認した範囲を除き**未確認**です。
+Redmine REST APIを使い、指定プロジェクトのチケット一覧をCSV/JSONへ保存する、障害管理業務向けの読み取り専用CLIです。認証確認、プロジェクト確認、一覧出力、新規チケットの初回観測を提供します。対象環境のRedmineバージョン、独自改修、権限、公開API、カスタム項目は、実機で確認した範囲を除き**未確認**です。
 
 ## 安全上の境界
 
@@ -8,7 +8,7 @@ Redmine REST APIを使い、指定プロジェクトのチケット一覧をCSV/
 - APIキーは `REDMINE_API_KEY` または非表示プロンプトからだけ取得し、引数・URL・TOMLには保存しません。送信先は `X-Redmine-API-Key` ヘッダーです。
 - CLIがGET専用でも、**APIキー自体のRedmine上の権限は縮小されません**。専用ユーザー、最小権限、対象プロジェクトの制限は管理者が行ってください。
 - HTTPSと証明書検証を必須とし、リダイレクトには追従しません。エラーにレスポンス本文、ヘッダー、キーを表示しません。
-- 公開リポジトリです。実URL、キー、社内チケット、実レスポンス、ログ、エクスポートをコミットしないでください。
+- 公開リポジトリです。実URL、キー、社内チケット、実レスポンス、ログ、エクスポート、状態DBとそのバックアップをコミットしないでください。
 
 ## 必要環境とインストール
 
@@ -128,6 +128,27 @@ if ($LASTEXITCODE -ne 0) { throw 'export failed; stop before inspection' }
 [フォローschema・受入手順](docs/followup.md)を参照してください。
 
 ページングでは `limit`, `offset`, `total_count` を検査し、サーバーが要求より少ないページを返しても実返却数で進めます。重複ID、件数変化、早すぎる空ページ、offset不一致、途中失敗、上限到達時は完成出力を書きません。ただし件数一致は取得中の同時更新を含むトランザクション的な完全スナップショットを保証しません。
+
+### PR-3a チケットの初回検出
+
+こちらのCLIは、指定した数値プロジェクトの全ステータスを対象に、子プロジェクトを除いて取得します。
+リポジトリ外の承認済みローカルフォルダーを用意し、次の架空例を置き換えてください。
+
+```powershell
+$cli = '.\.venv\Scripts\redmine-readonly.exe'
+$db = 'C:\ApprovedData\RedmineState\観測 履歴.db'
+& $cli --config config.toml detect init --project 123 --state-db $db
+# 2回目以降
+& $cli --config config.toml detect scan --project 123 --state-db $db
+& $cli --config config.toml detect status --project 123 --state-db $db
+```
+
+`init` は初回だけ実行し、既存チケットを候補0件で保存します。 `scan` は初めて観測したIDを候補に保存します。
+候補はチケット作成の確証を示しません。大きな可視性低下では保存前に停止し、古い・作成時刻不明のIDや、
+`--hold-threshold` を超えた新候補などは保留します。 `status` で未処理・保留候補を確認できます。
+DBを紛失した場合は運用手順に従って復元します。Windows起動補助でのInherit/System指定、
+バックアップ、再起動後の利用、QUICK2の実機受入も運用手順を参照してください。
+[詳細設計](docs/pr3a-detection-design.md) · [運用手順](docs/pr3a-operations.md)
 
 ## 標準仕様と実環境確認
 
