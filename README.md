@@ -5,7 +5,7 @@ Redmine REST APIを使い、指定プロジェクトのチケット一覧をCSV/
 ## 安全上の境界
 
 - 実装済みAPIは `GET /users/current.json`、`GET /issues.json`、`GET /projects/{id_or_identifier}.json`、子を含む検出で使う `GET /projects.json` だけです。変更、作成、削除、コメント、ウォッチャー操作、任意パス実行はありません。
-- APIキーは `REDMINE_API_KEY` または非表示プロンプトからだけ取得し、引数・URL・TOMLには保存しません。送信先は `X-Redmine-API-Key` ヘッダーです。
+- APIキーはローカルの `api_key_file`、`REDMINE_API_KEY`、非表示プロンプトのいずれかで取得します。キーそのものを引数・URL・TOMLに記載せず、認証には `X-Redmine-API-Key` ヘッダーを使います。
 - CLIがGET専用でも、**APIキー自体のRedmine上の権限は縮小されません**。専用ユーザー、最小権限、対象プロジェクトの制限は管理者が行ってください。
 - HTTPSと証明書検証を必須とし、リダイレクトには追従しません。エラーにレスポンス本文、ヘッダー、キーを表示しません。
 - 公開リポジトリです。実URL、キー、社内チケット、実レスポンス、ログ、エクスポート、状態DBとそのバックアップをコミットしないでください。
@@ -28,7 +28,7 @@ if ($checkExit -ne 0) { throw "check failed; stop" }
 ```
 
 Inheritは従来のRequests設定を保持します。Systemを明示した場合だけ、対象API URLの
-Windows/.NET選択とRequestsの実効選択をキー入力前に照合します。プロキシは実行中だけ設定・復元し、
+Windows/.NET選択とRequestsの実効選択をAPIキーの取得前に照合します。プロキシは実行中だけ設定・復元し、
 OSや永続環境は変更しません。wrapperは配置場所のvenv/configを選びます。
 activateは不要ですが、.ps1の実行ポリシーは適用されるため会社の署名・配布方針に従ってください。
 
@@ -37,6 +37,11 @@ activateは不要ですが、.ps1の実行ポリシーは適用されるため�
 ## 設定とネットワーク
 
 `config.example.toml` をローカルの `config.toml` にコピーします。`base_url` はサブパス（例: `/redmine`）を含められ、API URLでも保持されます。URLのユーザー情報、クエリ、フラグメント、HTTPは拒否します。
+
+組織の規則が平文保存を許可する場合は、リポジトリ外の承認済みローカルファイルを
+`api_key_file = 'C:\ApprovedData\RedmineSecrets\api-key.key'` のように設定できます。
+ファイル方式を使うときは `REDMINE_API_KEY` を未設定にします。設定の組み合わせ、アクセス制御、
+再発行、Windowsでの確認は[ローカルAPIキーファイルの運用手順](docs/api-key-file.md)を参照してください。
 
 社内CAはPEMファイルの承認済みパスを `ca_bundle` に設定します。検証無効化の設定はありません。プロキシはrequests標準の `HTTPS_PROXY` と、必要なら `NO_PROXY` 環境変数を利用します。プロキシURLに認証情報を直接残す運用は避け、組織の資格情報管理手順に従ってください。
 

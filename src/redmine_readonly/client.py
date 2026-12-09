@@ -12,6 +12,11 @@ from .errors import AppError
 PROJECT_REFERENCE = re.compile(r"(?:[1-9][0-9]*|[a-z0-9][a-z0-9_-]*)\Z")
 
 
+class _ApiKeyHeader(str):
+    def __repr__(self) -> str:
+        return "<redacted>"
+
+
 class RedmineClient:
     """Client exposing only the explicitly supported read-only GET endpoints."""
 
@@ -20,12 +25,17 @@ class RedmineClient:
     ):
         if not api_key.strip():
             raise AppError("API key is required")
+        # The stdlib HTTP transport encodes string header values as Latin-1.
+        try:
+            api_key.encode("latin-1")
+        except UnicodeEncodeError:
+            raise AppError("API key cannot be encoded as an HTTP header") from None
         self.config = config.validate()
         self._session = session or requests.Session()
         self._session.headers.update(
             {
                 "Accept": "application/json",
-                "X-Redmine-API-Key": api_key,
+                "X-Redmine-API-Key": _ApiKeyHeader(api_key),
                 "User-Agent": "redmine-readonly-export/0.1",
             }
         )

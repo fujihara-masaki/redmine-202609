@@ -7,9 +7,10 @@ PR-3aはチケットIDの初回観測と未処理候補をSQLiteに記録する�
 ## 初回準備
 
 1. Windows 11、Windows PowerShell 5.1、Python 3.12で、承認済みのリビジョンから
-   `.venv` とローカルの `config.toml` を準備する。APIキーは非表示プロンプトから入力する。
-   承認済みのCA bundleが必要な場合は `ca_bundle` を設定する。セットアップは既存の手順に従う。
-   [Windows 11 QUICK2確認runbook](windows-quick2-verification-runbook.md)
+   `.venv` とローカルの `config.toml` を準備する。承認済みのCA bundleが必要な場合は
+   `ca_bundle` を設定する。認証にはローカルファイル、環境変数、非表示プロンプトのいずれかを使う。
+   [Windows 11 QUICK2確認runbook](windows-quick2-verification-runbook.md) ·
+   [ローカルAPIキーファイルの運用手順](api-key-file.md)
 2. VPN等が必要な場合は先に接続する。`check` でユーザーID、`resolve-project` で対象の数値IDを確認する。
    `Inherit` はRequestsの既存設定を利用する。承認済みのWindowsのシステム・プロキシを使う場合は、
    起動補助で `System` を明示する。 [Windows起動補助](windows-proxy-launcher.md)
@@ -98,7 +99,8 @@ if ($LASTEXITCODE -ne 0) { throw 'detect status failed' }
 `init` はDBが存在すると停止する。`scan` と `status` はDBが存在しないと停止する。新規作成と復旧の判断は
 下記の手順に従う。終了コードはCLI成功が0、CLIの引数エラーや通信・状態エラーが2。起動補助の事前確認等は3、
 環境復元失敗には4を返す場合がある。定期実行時も終了コードを評価し、成功後のバックアップを計画する。
-非対話で運用する場合は、承認された資格情報管理の仕組みからプロセスへ `REDMINE_API_KEY` を渡す。
+非対話で運用する場合は、規則で許可された `api_key_file` を設定するか、承認された資格情報管理の
+仕組みからプロセスへ `REDMINE_API_KEY` を渡す。両方が設定されていると停止する。
 
 ## 停止した場合
 

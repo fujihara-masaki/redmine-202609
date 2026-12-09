@@ -54,6 +54,8 @@ def test_subpath_is_valid():
         ("ca_bundle", 123, "ca_bundle must be a non-empty string"),
         ("ca_bundle", True, "ca_bundle must be a non-empty string"),
         ("ca_bundle", "  ", "ca_bundle must be a non-empty string"),
+        ("api_key_file", 123, "api_key_file must be a non-empty string"),
+        ("api_key_file", "  ", "api_key_file must be a non-empty string"),
     ],
 )
 def test_validate_rejects_wrong_types_as_app_error(field, value, message):

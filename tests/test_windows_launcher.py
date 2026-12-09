@@ -251,3 +251,27 @@ def test_actual_helper_protocol(monkeypatch, tmp_path):
     request.update(stage="bad")
     with pytest.raises(ValueError):
         helper.handle(request)
+
+
+def test_preflight_does_not_read_configured_key(clean_proxy_environment, tmp_path):
+    root = Path(helper.__file__).resolve().parents[2]
+    clean_proxy_environment.setattr("sys.prefix", str(root / ".venv"))
+    clean_proxy_environment.delenv("REDMINE_API_KEY", raising=False)
+    config = tmp_path / "config.toml"
+    missing = tmp_path / "存在しない キー.key"
+    config.write_text(
+        f"base_url = 'https://redmine.example.invalid'\napi_key_file = '{missing}'\n",
+        encoding="utf-8",
+    )
+    request = {
+        "root": str(root),
+        "config": str(config),
+        "command": "check",
+        "project": "",
+        "stage": "target",
+    }
+    assert helper.handle(request) == {
+        "url": "https://redmine.example.invalid/users/current.json"
+    }
+    request.update(stage="verify", decision="DIRECT")
+    assert helper.handle(request) == {"ok": True}
