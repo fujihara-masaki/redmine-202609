@@ -23,6 +23,8 @@ def test_check_returns_only_minimum_and_get_with_security_options(config):
     assert options["verify"] is True
     assert options["timeout"] == (5.0, 30.0)
     assert session.headers["X-Redmine-API-Key"] == "TOP-SECRET"
+    assert "TOP-SECRET" not in repr(session.headers)
+    assert "TOP-SECRET" not in repr(client)
 
 
 @pytest.mark.parametrize(

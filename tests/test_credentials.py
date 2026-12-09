@@ -268,6 +268,7 @@ def test_request_error_and_response_body_do_not_leak_key(
     def send(session, request, **kwargs):
         assert request.headers["X-Redmine-API-Key"] == KEY
         assert KEY not in repr(request)
+        assert KEY not in repr(request.headers)
         return FakeResponse(status=401, payload={"api_key": KEY})
 
     monkeypatch.setattr(requests.Session, "send", send)
