@@ -8,7 +8,8 @@ project情報、issue情報は、このpublic repository、GitHubのissue/PR、�
 日常の起動・VPN接続後のSystem指定・ExecutionPolicy・終了コードは
 [Windows起動補助の手順](windows-proxy-launcher.md) を参照する。正式対応はPowerShell 5.1。
 利用者の既存CLIでは手動プロキシ指定で認証・extended出力・GUI照合の成功が報告された。
-今回の新しい起動補助でのQUICK2実機確認は未実施である。
+PR-3aでは利用者が起動補助のSystemモードで認証と子孫を含む検出を確認した。
+[PR-3aの実機検証結果](pr3a-operations.md#利用者による実機検証結果)
 
 ## 1. 初回セットアップ
 
@@ -290,7 +291,8 @@ $data.metadata.extended_field_availability.PSObject.Properties | ForEach-Object 
 別に記録する。`created_on_jst` / `updated_on_jst` はraw日時の比較表示だが、`start_date` / `due_date`
 は日付だけでJST変換対象ではない。basicとextendedを別時刻に実行すると同時更新・増減があり得るため、
 過去の固定件数を無条件の期待値にせず、比較時刻と検索条件を確認する。利用者の既存CLIの
-extended成功報告と、今回wrapperの未実施の実機確認は区別する。
+extended成功報告と、旧リビジョンでの起動補助による成功報告は、更新後のリビジョンでの確認と区別する。
+[起動補助の検証記録](windows-proxy-launcher.md#根拠限界検証)
 
 ## 10. PR-2フォロー判定の手動受入
 
