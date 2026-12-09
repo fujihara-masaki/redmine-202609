@@ -149,7 +149,10 @@ $db = 'C:\ApprovedData\RedmineState\観測 履歴.db'
 親と子孫を対象とする場合は、`init`、`scan`、`status` すべてに `--include-subprojects`（Windows起動補助では
 `-IncludeSubprojects`）を指定します。初回は既存の子除外DBを保全し、別の未使用パスで `init` を実行してください。
 子孫への所属、プロジェクト別件数、保存済みの階層を照合し、取得範囲に不一致があれば停止します。
-Windows起動補助でのInherit/System指定、バックアップ、復旧、QUICK2の実機受入は運用手順を参照してください。
+
+Windows 11・実QUICK2で、利用者は子孫を含む範囲での新規チケット検出、PC再起動後の同じDBでの処理継続、
+未処理候補の引き継ぎ、SQLiteバックアップの作成と整合性・内容の確認を行いました。
+[実機検証結果と残課題](docs/pr3a-operations.md#実機受入の手順と検証状況)を参照してください。
 [詳細設計](docs/pr3a-detection-design.md) · [運用手順](docs/pr3a-operations.md)
 
 ## 標準仕様と実環境確認

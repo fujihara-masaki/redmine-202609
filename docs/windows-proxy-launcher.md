@@ -110,8 +110,8 @@ CLI開始時に固定する。Inherit/Systemの照合・一時設定・復元・
 `/users/current.json` と `/projects/{数値ID}.json`。initとscanは `/issues.json`、
 `-IncludeSubprojects` 指定時は全アクションで `/projects.json` も含む。
 Systemでは各URLの選択を評価し、すべて同じ経路を選び、Requestsと一致する場合に起動する。
-選択が混在すると停止する。子を含む検出のWindows 11・実QUICK2確認は未実施。
-[PR-3aのWindows運用手順](pr3a-operations.md)
+選択が混在すると停止する。Windows 11・実QUICK2では、利用者がSystemモードで子孫を含む検出を確認した。
+[PR-3aの実機検証結果](pr3a-operations.md#利用者による実機検証結果) · [PR-3aのWindows運用手順](pr3a-operations.md)
 
 ## 判定・競合・終了コード
 
@@ -190,7 +190,7 @@ UNCルートの文字列境界テストは架空文字列で維持し、実共�
 
 利用者の既存CLIでの報告では、VPN接続中にRequestsがプロキシを選ばずtimeoutとなり、
 Windows/.NETが対象URLに選んだプロキシを手動で一時指定するとcheckとextended/JST/子project包含の
-exportが成功し、CSV/JSON・GUI照合も確認された。これは今回の新スクリプトの実機確認ではない。
+exportが成功し、CSV/JSON・GUI照合も確認された。この報告は起動補助を使う前の手動指定時の結果である。
 VPN製品/Zscalerの不具合、常にプロキシ必須、別ネットワークへの同一設定適用は断定しない。
 
 OSによるPAC取得・評価、DNS通信が起きる場合がある。System事前確認は完全オフラインではなく、
