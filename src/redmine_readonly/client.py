@@ -20,6 +20,11 @@ class RedmineClient:
     ):
         if not api_key.strip():
             raise AppError("API key is required")
+        # The stdlib HTTP transport encodes string header values as Latin-1.
+        try:
+            api_key.encode("latin-1")
+        except UnicodeEncodeError:
+            raise AppError("API key cannot be encoded as an HTTP header") from None
         self.config = config.validate()
         self._session = session or requests.Session()
         self._session.headers.update(

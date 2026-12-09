@@ -67,8 +67,10 @@ $checkExit = $LASTEXITCODE
 if ($checkExit -ne 0) { throw "check failed; stop" }
 ```
 
-APIキー入力は既存CLIの非表示プロンプトまたは既存環境変数方式を使う。
-wrapper/helperはAPIキーを読み取らず、引数・ファイル・ログへ転記しない。
+CLIは `api_key_file`、`REDMINE_API_KEY`、非表示プロンプトのいずれかで認証する。
+ローカルファイル方式の設定が有効なら、既存のコマンドで入力プロンプトなしに実行できる。
+起動補助と事前確認helperはキーファイルを開かない。CLIは事前確認の完了後にキーを取得する。
+設定と実機受入は[ローカルAPIキーファイルの運用手順](api-key-file.md)を参照する。
 
 ```powershell
 # 完全な架空値。実行前に承認済みの対象・保存先へ置き換える。

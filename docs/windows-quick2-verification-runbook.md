@@ -53,8 +53,9 @@ if ($LASTEXITCODE -ne 0) { throw "setup check failed; stop" }
 ```
 
 `git check-ignore` が `config.toml` を表示し、`git status --short` に現れないことを
-確認する。APIキーはconfig、CLI引数、PowerShell履歴へ保存しない。CLIがTTYで求める
-非表示プロンプトを基本とする。
+確認する。APIキーそのものはconfig、CLI引数、PowerShell履歴へ保存しない。
+CLIの非表示プロンプトまたは承認済みの環境変数方式を利用できる。組織の規則が平文保存を
+許可する場合は[ローカルAPIキーファイル](api-key-file.md)を設定できる。
 
 ```powershell
 .\.venv\Scripts\redmine-readonly.exe --config config.toml check
@@ -85,7 +86,7 @@ $data.metadata
 
 ```powershell
 .\.venv\Scripts\redmine-readonly.exe --config config.toml check
-# Redmine API key: （非表示で入力）
+# Redmine API key: （ファイルと環境変数を指定していない場合に非表示で入力）
 # OK: authenticated (user_id=<数値>, login=<loginが返る場合のみ>)
 ```
 
@@ -311,9 +312,9 @@ Inherit/System、別cwd、日本語・空白を含む相対/絶対ルールパ�
 
 ## 11. 終了・情報管理
 
-APIキーはファイルへ保存せず、環境変数を一時利用した場合は削除する。exportはrepository外の
-承認済み・アクセス制御済みの場所だけに置き、実データ、スクリーンショット、一時検証scriptを
-commitしない。
+APIキーファイルは[管理手順](api-key-file.md)で指定する承認済みの場所だけに保管する。
+環境変数を一時利用した場合は削除する。exportはrepository外の承認済み・アクセス制御済みの
+場所だけに置き、実データ、スクリーンショット、一時検証scriptをcommitしない。
 
 ```powershell
 Remove-Item Env:REDMINE_API_KEY -ErrorAction SilentlyContinue

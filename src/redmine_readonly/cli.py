@@ -4,10 +4,12 @@ import argparse
 import getpass
 import os
 import sys
+import warnings
 from pathlib import Path
 
 from .client import RedmineClient
 from .config import load_config
+from .credentials import read_api_key
 from .detection import DEFAULT_HOLD_THRESHOLD, detect, positive_number
 from .errors import AppError
 from .exporter import fetch_issues
@@ -95,12 +97,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _api_key() -> str:
+def _api_key(api_key_file: str | None) -> str:
     key = os.environ.get("REDMINE_API_KEY")
+    if api_key_file is not None:
+        if key is not None:
+            raise AppError("api_key_file and REDMINE_API_KEY cannot both be set")
+        return read_api_key(api_key_file)
     if key is None and sys.stdin.isatty():
-        key = getpass.getpass("Redmine API key: ")
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                key = getpass.getpass("Redmine API key: ")
+        except (getpass.GetPassWarning, EOFError, OSError):
+            raise AppError("could not read the API key with hidden input") from None
     if not key:
-        raise AppError("set REDMINE_API_KEY or run interactively to enter the API key")
+        raise AppError(
+            "configure api_key_file, set REDMINE_API_KEY, or enter the API key interactively"
+        )
     return key
 
 
@@ -112,7 +125,8 @@ def run(argv: list[str] | None = None) -> int:
             rules, as_of = prepare_followup(
                 args.followup_config, args.as_of, args.status
             )
-        client = RedmineClient(load_config(args.config), _api_key())
+        config = load_config(args.config)
+        client = RedmineClient(config, _api_key(config.api_key_file))
         if args.command == "check":
             user = client.current_user()
             login = user.get("login")
