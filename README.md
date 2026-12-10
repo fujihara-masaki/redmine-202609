@@ -43,6 +43,10 @@ activateは不要ですが、.ps1の実行ポリシーは適用されるため�
 ファイル方式を使うときは `REDMINE_API_KEY` を未設定にします。設定の組み合わせ、アクセス制御、
 再発行、Windowsでの確認は[ローカルAPIキーファイルの運用手順](docs/api-key-file.md)を参照してください。
 
+PR #10マージ後の `8a2cf65` で、利用者がWindowsで手動入力なしのファイル認証と、既存の状態DBでの
+`detect status`・`detect scan` の正常終了を確認しました。
+[実機確認結果と未確認事項](docs/api-key-file.md#windows実機確認結果)
+
 社内CAはPEMファイルの承認済みパスを `ca_bundle` に設定します。検証無効化の設定はありません。プロキシはrequests標準の `HTTPS_PROXY` と、必要なら `NO_PROXY` 環境変数を利用します。プロキシURLに認証情報を直接残す運用は避け、組織の資格情報管理手順に従ってください。
 
 VPN接続後にシステム側の選択を使う場合は、上記起動補助手順のSystemを明示してください。
