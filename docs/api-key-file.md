@@ -85,6 +85,33 @@ if ($LASTEXITCODE -ne 0) { throw 'check failed; stop' }
 | HTTP 401・403 | 接続先と発行元の組み合わせ、キーの失効・再発行、対象アカウントの権限を管理者と確認する。 |
 | プロキシやCAのエラー | [Windows起動補助手順](windows-proxy-launcher.md)に従ってVPN、プロキシ、CAを確認する。 |
 
+## Windows実機確認結果
+
+PR #10マージ後のリビジョン `8a2cf65` で、利用者がWindows実機で以下を確認した。Codexは実機検証を行っていない。
+
+- 既存のPython仮想環境を再利用できた。
+- ローカルAPIキーファイルで認証に成功し、APIキーの手動入力プロンプトは表示されなかった。
+- 既存の状態DBを使用した `detect status` と `detect scan` が正常終了した。
+- 初回ベースラインと観測履歴が維持され、未処理候補が引き継がれた。
+- APIキーファイルを読み込めない場合にエラー終了した。
+
+[PR-3aの状態DB継続利用の記録](pr3a-operations.md#apiキーファイル方式での既存状態dbの継続利用)
+
+### PR #10の自動テスト
+
+PR #10のCIでは、HTTPモックで全6 CLIコマンドの認証ヘッダーと、キーが出力や状態DBに含まれないことを確認した。
+WindowsのPython 3.11と3.12の各ジョブでは、Pythonテスト405件とPowerShell 5.1の起動補助テスト149件が成功した。
+[PR #10の検証記録](https://github.com/fujihara-masaki/redmine-202609/pull/10) · [CI結果](https://github.com/fujihara-masaki/redmine-202609/actions/runs/48209385005)
+
+### Windows実機で未確認の項目
+
+- PC再起動後のファイル方式による認証
+- ファイル方式での非対話実行
+- ファイル方式による全CLIコマンドの個別実機検証
+- PR #10適用後に実際に新規チケットが増加した場合の差分検出
+- 長期・定期運用
+- 実機での各種異常系の網羅的な検証
+
 ## Windows実機受入
 
 1. Windows 11・Windows PowerShell 5.1で、更新したリビジョンのvenvを使って `python -m pytest` と
